@@ -1,6 +1,6 @@
 # AI Usage Check
 
-Codex、Claude Code、GitHub Copilot、Antigravity CLI (`agy`)、Grok Build (`grok`) の残り使用量を1つの表にまとめるmacOS/Linux向けCLIです。認証トークンは標準出力にもファイルにも保存しません。
+Codex、Claude Code、Antigravity CLI (`agy`)、Grok Build (`grok`) の残り使用量を1つの表にまとめるmacOS/Linux向けCLIです。認証トークンは標準出力にもファイルにも保存しません。
 
 ## セットアップ
 
@@ -18,13 +18,7 @@ Grokは Grok Build CLI (`@xai-official/grok`) のログイン情報（`~/.grok/a
 grok login
 ```
 
-GitHub CopilotはGitHub CLIのログイン情報を利用します。未ログインなら一度ログインしてください。
-
-```sh
-gh auth login
-```
-
-補助CLIやGrok CLIがなくてもCodex、Claude Code、GitHub Copilotのチェックは動作します。
+補助CLIやGrok CLIがなくてもCodexとClaude Codeのチェックは動作します。
 
 このディレクトリの外から `ai-usage` として使う場合:
 
@@ -39,7 +33,6 @@ ai-usage
 ./usage_check.py
 ./usage_check.py --json
 ./usage_check.py --service codex --service claude
-./usage_check.py --service copilot
 ./usage_check.py --service grok
 ```
 
@@ -49,11 +42,8 @@ ai-usage
 - Claude Code: Claude CodeのローカルOAuth認証を使う使用量API
   - 5時間枠・7日枠に加え、応答の `limits` 配列にあるモデル別の週間枠（`7日 Fable` など）も1行ずつ表示します。Fable 5.1のような上位モデルは全体の7日枠とは別に専用の週間枠を持つため、この行で残量とリセット時刻を確認できます。
   - Fable の枠を使い切って「使用クレジットが必要」な状態になると、使用量APIの `limits` から Fable の項目ごと消えます。そのときは Fable に1トークンだけのリクエストを送り、429 で断られた場合に `Fable` 行（残量0%・`EST. LEFT` は「クレジット必要」・RESET は応答ヘッダーの時刻）を表示します。この確認は Fable の項目が無いときだけ行います。止めるには `CLAUDE_MODEL_PROBE=0`、モデルIDを変えるには `CLAUDE_FABLE_MODEL` を設定します。
-- GitHub Copilot: GitHub CLIの認証を使い、GitHubの内部利用枠APIから月次のAI Credits（旧課金方式ではPremium requests）、Chat、Completionsを取得
-  - AI Credits方式では小数付き残量を優先し、割合は小数2桁、`EST. LEFT` は実残量 / 月次枠（`cr`）を表示します。Pro+はAPIの契約SKUで判別します。
-  - 無制限の枠は表示せず、上限がある枠だけを表示します。このAPIは非公開仕様のため、GitHub側の変更で利用できなくなる可能性があります。
 - agy: Antigravity CLI (`agy`) 本体のログイン情報（`antigravity-oauth-token`）または `antigravity-usage login` で保存された OAuth トークンを使い、`daily-cloudcode-pa.googleapis.com` の Cloud Code API（`loadCodeAssist` / `fetchAvailableModels`）を直接参照（トークン未保存時は `antigravity-usage quota --json` へフォールバック）
-  - Gemini系モデルはすべて同一のクォータ枠（共通プール）を共有するため、「Gemini (共通枠)」として1行に集約して表示します（Gemini 3.8 Flashなど新モデルが追加されても自動で集約されます）。APIはリセット時刻だけを返して残量キーを省略することがあり（値0のフィールドが省略されるため）、その場合は枯渇（0%）として表示します。
+  - Gemini系モデル（Nano Bananaを含む）はすべて同一のクォータ枠（共通プール）を共有するため、「Gemini (共通枠)」として1行に集約して表示します（Gemini 3.8 Flashなど新モデルが追加されても自動で集約されます）。APIはリセット時刻だけを返して残量キーを省略することがあり（値0のフィールドが省略されるため）、その場合は枯渇（0%）として表示します。
   - 通常実行時はメインアカウントと `~/.agy-accounts/<account>` 配下のアカウントをすべて並べて表示し、環境変数 `AGY_ACCOUNT`・CLIオプション `--agy-account <account>`・`.usage_check.local.json` で特定アカウントへの絞り込みにも対応しています。
 - Grok: Grok Build CLIのOAuth認証（`~/.grok/auth.json`）で課金APIと契約APIを参照。アクセストークンが期限切れならリフレッシュトークンで自動更新します（更新後のトークンはメモリ上のみで、ファイルへは書き戻しません）
 
@@ -66,10 +56,6 @@ Grokは課金APIが使用枠を返さないプラン（X Basicなどの無料枠
 agyが `Individual quota reached` で止まる場合、`Resets in ...` の残り時間は**残量ではありません**。枯渇して初めて実際の期限が表示されるため、「62時間ある」は「62時間使えない」という意味です。Gemini系は約3日、Claude系は5時間と枠ごとに周期が異なります。詳細は [docs/antigravity-quota-behavior.md](docs/antigravity-quota-behavior.md)。
 
 Claude行が `APIエラー HTTP 429` になる場合は、使用量エンドポイントのレート枠（アカウント単位・スライディング型）に達しています。**触るほど解けにくくなる**ため、約1時間放置してから1回だけ再実行してください。詳細は [docs/claude-429-rate-limit.md](docs/claude-429-rate-limit.md)。
-
-Copilot CLIを使っても割合が変わらない場合、`EST. LEFT` のクレジット残量を確認してください。APIの `percent_remaining` は小数1桁に丸められており、7,000 creditsの枠では0.1%が7 creditsに相当します。本ツールはAI Credits方式の `quota_remaining` から割合を計算し、微小な消費を実残量でも確認できるようにしています。毎回APIへ問い合わせますが、GitHub側のキャッシュや集計の反映までは保証できません。`--json` の `snapshot_at` はAPI応答のスナップショット時刻で、最後に使用量が集計された時刻とは限りません。なお、本ツールはGitHub CLIのアカウントを参照するため、Copilot CLIで利用中のアカウントと同じか確認してください。現行の課金方式は [GitHubの公式説明](https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing) を参照してください。
-
-Copilotの月次クレジットが残っていても、CLI側で別のChat枠が消費され、HTTP 402になる事象も確認しています。表示精度の修正だけでは解消しません。調査結果と切り分け手順は [docs/copilot-quota-mismatch.md](docs/copilot-quota-mismatch.md)。
 
 `USED` と `REMAIN` はAPIの割合、またはAPIの実残量から計算した割合です。`PACE` はウィンドウの経過時間と使用率から、現在のペースでリセットまで持つかを推定します。Claudeの `EST. LEFT` はAnthropic公表のプラン別目安から、5時間枠を推定プロンプト数の中央値、週間枠をSonnet 1時間＝2pt・Opus 1時間＝10ptとして共通ポイントへ換算します。公表目安のないモデル別枠（`7日 Fable` など）はプラン容量からの汎用換算になるため、他のClaude行より粗い参考値です。他サービスのポイントと概算順位も仮の容量配点による参考値で、実際のタスク内容によって大きく外れる可能性があります。
 

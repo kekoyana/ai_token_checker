@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Show remaining usage for Codex, Claude Code, Copilot, Antigravity CLI, and Grok Build."""
+"""Show remaining usage for Codex, Claude Code, Antigravity CLI, and Grok Build."""
 
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ GROK_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing"
 GROK_SUBSCRIPTIONS_URL = "https://grok.com/rest/subscriptions"
 GROK_OIDC_TOKEN_URL = "https://auth.x.ai/oauth2/token"
 GROK_DEFAULT_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828"
-COPILOT_USAGE_URL = "https://api.github.com/copilot_internal/user"
 AGY_DAILY_API_BASE = "https://daily-cloudcode-pa.googleapis.com"
 AGY_CLIENT_METADATA = {"ideType": "ANTIGRAVITY", "platform": "PLATFORM_UNSPECIFIED", "pluginType": "GEMINI"}
 
@@ -39,7 +38,6 @@ AGY_CLIENT_METADATA = {"ideType": "ANTIGRAVITY", "platform": "PLATFORM_UNSPECIFI
 CAPACITY_POINTS = {
     "codex": {"free": 20, "go": 50, "plus": 100, "pro": 1000, "business": 250, "enterprise": 1000, "edu": 250},
     "claude": {"free": 20, "pro": 100, "max_5x": 500, "max_20x": 2000, "team": 500, "enterprise": 1000},
-    "copilot": {"free": 20, "pro": 100, "business": 250, "enterprise": 1000},
     "agy": {"free": 20, "starter": 50, "plus": 50, "ai_plus": 50, "ai_pro": 100, "pro": 100, "ultra_5x": 500, "ultra_20x": 2000, "enterprise": 1000},
     "grok": {
         "free": 20,
@@ -290,115 +288,6 @@ def claude_usage() -> dict[str, Any]:
         return error("claude", str(exc))
 
 
-def copilot_access_token() -> str:
-    for name in ("COPILOT_GITHUB_TOKEN", "GITHUB_COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
-        token = os.environ.get(name)
-        if token and token.strip():
-            return token.strip()
-    if not shutil.which("gh"):
-        raise RuntimeError("GitHub CLIが見つかりません（gh auth loginを実行してください）")
-    completed = subprocess.run(
-        ["gh", "auth", "token"], capture_output=True, text=True, timeout=5
-    )
-    token = completed.stdout.strip()
-    if completed.returncode != 0 or not token:
-        detail = completed.stderr.strip() or "GitHubの認証情報が見つかりません"
-        raise RuntimeError(f"{detail}（gh auth loginを実行してください）")
-    return token
-
-
-def copilot_windows(raw: dict[str, Any]) -> list[dict[str, Any]]:
-    snapshots = raw.get("quota_snapshots")
-    if not isinstance(snapshots, dict):
-        return []
-    reset = raw.get("quota_reset_date_utc") or raw.get("quota_reset_date") or raw.get("limited_user_reset_date")
-    labels = {
-        "premium_interactions": "Premium requests",
-        "chat": "Chat",
-        "completions": "Completions",
-    }
-    windows = []
-
-    def number(value: Any) -> float | None:
-        try:
-            parsed = float(value)
-            return parsed if math.isfinite(parsed) else None
-        except (TypeError, ValueError):
-            return None
-
-    for key, label in labels.items():
-        item = snapshots.get(key)
-        if not isinstance(item, dict) or item.get("unlimited"):
-            continue
-        # Code completions keep a request quota even on credit-billed Free plans.
-        token_billing = key != "completions" and item.get("token_based_billing", raw.get("token_based_billing", False)) is True
-        entitlement = number(item.get("entitlement"))
-        # `remaining` is an integer in credit billing; `quota_remaining` retains
-        # fractions. The API's percent_remaining is rounded to just one decimal.
-        quota_remaining = number(item.get("quota_remaining"))
-        if quota_remaining is None:
-            quota_remaining = number(item.get("remaining"))
-        has_quantity = entitlement is not None and entitlement > 0 and quota_remaining is not None
-        remaining = number(item.get("percent_remaining"))
-        if has_quantity and (token_billing or remaining is None):
-            remaining = quota_remaining / entitlement * 100.0
-        # Some token-billed accounts return a zero-entitlement placeholder with
-        # 100% remaining. It is not evidence of an unused allowance.
-        if token_billing and (item.get("has_quota") is False or entitlement == 0):
-            remaining = None
-            has_quantity = False
-        if remaining is None and not token_billing:
-            continue
-        remaining_percent = max(0.0, min(100.0, remaining)) if remaining is not None else None
-        window = {
-            "name": "AI credits" if token_billing and key in ("premium_interactions", "chat") else label,
-            "remaining_percent": remaining_percent,
-            "used_percent": 100.0 - remaining_percent if remaining_percent is not None else None,
-            "resets_at": item.get("quota_reset_at") or reset,
-            "window_minutes": 43200,
-        }
-        if token_billing:
-            window["unit"] = "credits"
-            if has_quantity:
-                window.update({"remaining": quota_remaining, "entitlement": entitlement})
-            if item.get("timestamp_utc"):
-                window["snapshot_at"] = item["timestamp_utc"]
-        windows.append(window)
-    return windows
-
-
-def copilot_usage() -> dict[str, Any]:
-    try:
-        token = copilot_access_token()
-        request = urllib.request.Request(
-            COPILOT_USAGE_URL,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "usage-check/0.1",
-            },
-        )
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            raw = json.load(response)
-        if not isinstance(raw, dict):
-            raise RuntimeError("Copilot APIの応答形式が不正です")
-        plan = raw.get("copilot_plan") or raw.get("access_type_sku")
-        # Pro and Pro+ can both report individual_pro; the SKU distinguishes them.
-        if str(raw.get("access_type_sku", "")).startswith("plus_"):
-            plan = "pro_plus"
-        return {
-            "service": "copilot",
-            "ok": True,
-            "plan": plan,
-            "windows": copilot_windows(raw),
-        }
-    except urllib.error.HTTPError as exc:
-        return error("copilot", f"APIエラー HTTP {exc.code}")
-    except Exception as exc:
-        return error("copilot", str(exc))
-
-
 def agy_infer_window_minutes(time_until_reset_ms: Any, remaining: float | None) -> int | None:
     """timeUntilResetMs（残りミリ秒）と remainingPercentage からウィンドウ全体の期間を推定する。
 
@@ -434,15 +323,15 @@ def agy_infer_window_minutes(time_until_reset_ms: Any, remaining: float | None) 
 
 
 def is_gemini_entry(item: dict[str, Any] | str) -> bool:
-    """判定対象の名前や識別子に gemini が含まれるか判定する。"""
+    """判定対象の名前や識別子に gemini（Nano Banana含む）が含まれるか判定する。"""
     if isinstance(item, str):
-        return "gemini" in item.lower()
+        return "gemini" in item.lower() or "banana" in item.lower()
     if isinstance(item, dict):
         text = " ".join(
             str(item.get(k) or "")
             for k in ("name", "label", "modelId", "id")
         ).lower()
-        return "gemini" in text
+        return "gemini" in text or "banana" in text
     return False
 
 
@@ -1467,17 +1356,6 @@ def capacity_text(service: str, plan: Any) -> str:
             return "Free"
         if "edu" in normalized:
             return "Edu"
-    elif service == "copilot":
-        if "enterprise" in normalized:
-            return "Enterprise"
-        if "business" in normalized:
-            return "Business"
-        if "pro_plus" in normalized or "pro+" in normalized or normalized.startswith("plus_"):
-            return "Pro+"
-        if "pro" in normalized or "individual" in normalized:
-            return "Pro"
-        if "free" in normalized:
-            return "Free"
     elif service == "grok":
         if "heavy" in normalized:
             return "SuperGrok Heavy"
@@ -1795,17 +1673,16 @@ def print_table(results: list[dict[str, Any]], use_color: bool | None = None, no
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Codex / Claude Code / Copilot / agy / Grok の残り使用量を一覧表示")
+    parser = argparse.ArgumentParser(description="Codex / Claude Code / agy / Grok の残り使用量を一覧表示")
     parser.add_argument("--json", action="store_true", help="機械可読なJSONを出力")
-    parser.add_argument("--service", choices=("codex", "claude", "copilot", "agy", "grok"), action="append", help="対象を限定（複数指定可）")
+    parser.add_argument("--service", choices=("codex", "claude", "agy", "grok"), action="append", help="対象を限定（複数指定可）")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="残量警告の色付け（既定: 端末出力時のみ）")
     parser.add_argument("--agy-account", help="agyの対象アカウント名（例: sub）")
     args = parser.parse_args()
-    selected = args.service or ["codex", "claude", "copilot", "agy", "grok"]
+    selected = args.service or ["codex", "claude", "agy", "grok"]
     checkers = {
         "codex": lambda: [codex_usage()],
         "claude": lambda: [claude_usage()],
-        "copilot": lambda: [copilot_usage()],
         "agy": lambda: agy_usages(account=args.agy_account),
         "grok": lambda: [grok_usage()],
     }
