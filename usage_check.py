@@ -1675,11 +1675,12 @@ def print_table(results: list[dict[str, Any]], use_color: bool | None = None, no
 def main() -> int:
     parser = argparse.ArgumentParser(description="Codex / Claude Code / agy / Grok の残り使用量を一覧表示")
     parser.add_argument("--json", action="store_true", help="機械可読なJSONを出力")
-    parser.add_argument("--service", choices=("codex", "claude", "agy", "grok"), action="append", help="対象を限定（複数指定可）")
+    parser.add_argument("--service", choices=("codex", "claude", "agy", "grok"), action="append", help="対象を限定（複数指定可。grokは指定時のみ取得）")
     parser.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="残量警告の色付け（既定: 端末出力時のみ）")
     parser.add_argument("--agy-account", help="agyの対象アカウント名（例: sub）")
     args = parser.parse_args()
-    selected = args.service or ["codex", "claude", "agy", "grok"]
+    # Grokは未契約のため既定では対象外（--service grok で明示したときだけ取得）
+    selected = args.service or ["codex", "claude", "agy"]
     checkers = {
         "codex": lambda: [codex_usage()],
         "claude": lambda: [claude_usage()],

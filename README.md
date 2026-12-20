@@ -36,6 +36,8 @@ ai-usage
 ./usage_check.py --service grok
 ```
 
+Grokは既定の実行対象に含まれません。`--service grok` を指定したときだけ取得・表示します。
+
 ## 取得方法
 
 - Codex: `codex app-server` の公式 `account/rateLimits/read` API
